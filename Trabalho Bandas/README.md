@@ -10,15 +10,15 @@ Banco de dados sobre bandas musicais: músicos, instrumentos, discos, músicas, 
 
 ### Parte 3: PostgreSQL (`trabPart3.txt`)
 
-- **Tabelas:** `Musicos`, `Bandas`, `Instrumentos`, `Discos`, `Musicas`, `Produtores`, `Estudios` e a tabela associativa `Banda_Tem_Disco`.
-- **Funções de gatilho** (`RETURNS TRIGGER`, executadas `AFTER INSERT`). Cada uma verifica se os registros relacionados existem, lança `RAISE EXCEPTION` se não existirem e emite um `RAISE NOTICE` confirmando a associação:
-  - `insere_musico_toca_instrumento`: músico × instrumento
-  - `associa_disco_produtor`: disco × produtor
-  - `associa_musica_com_disco`: música × disco
-  - `associa_musico_com_banda`: músico × banda
-  - `associa_instrumento_com_estudio`: instrumento × estúdio
-
-> Observação: os gatilhos leem campos de `NEW` que não existem nas tabelas às quais estão ligados (por exemplo, `NEW.codigo_instrumento` em `Musicos`), então as inserções nessas tabelas falham enquanto essas colunas ou tabelas de relacionamento não forem criadas.
+- **Tabelas das entidades:** `Musicos`, `Bandas`, `Instrumentos`, `Discos`, `Musicas`, `Produtores` e `Estudios`.
+- **Tabelas de relacionamento (N:N):** `Musico_Toca_Instrumento`, `Produtor_Produz_Disco`, `Banda_Tem_Disco`, `Disco_Contem_Musica`, `Musico_Integra_Banda` e `Estudio_Tem_Instrumento`, todas com chaves estrangeiras para as entidades.
+- **Funções de gatilho** (`RETURNS TRIGGER`, executadas `BEFORE INSERT` nas tabelas de relacionamento). Cada uma verifica se os registros relacionados existem, lança `RAISE EXCEPTION` se não existirem e emite um `RAISE NOTICE` confirmando a associação:
+  - `insere_musico_toca_instrumento` em `Musico_Toca_Instrumento`: músico × instrumento
+  - `associa_disco_produtor` em `Produtor_Produz_Disco`: disco × produtor
+  - `associa_musica_com_disco` em `Disco_Contem_Musica`: música × disco
+  - `associa_musico_com_banda` em `Musico_Integra_Banda`: músico × banda
+  - `associa_instrumento_com_estudio` em `Estudio_Tem_Instrumento`: instrumento × estúdio
+- **Dados de exemplo:** os mesmos registros exportados para o MongoDB na parte 4, mais um disco e as associações entre eles.
 
 ### Parte 4: MongoDB (`part4trab.*.json`)
 
@@ -42,7 +42,7 @@ Exportações do banco `part4trab`, uma coleção por arquivo, cada uma com um d
 
 ```
 Trabalho Bandas/
-├── trabPart3.txt                  # DDL, funções e gatilhos (PostgreSQL)
+├── trabPart3.txt                  # DDL, funções, gatilhos e dados de exemplo (PostgreSQL)
 ├── part4trab.bandas.json
 ├── part4trab.estudios.json
 ├── part4trab.instrumentos.json
@@ -53,10 +53,18 @@ Trabalho Bandas/
 
 ## Como executar
 
-PostgreSQL:
+PostgreSQL (versão 11 ou superior, por causa de `EXECUTE FUNCTION` nos gatilhos), em um banco vazio:
 
 ```bash
-psql -U postgres -d <banco> -f trabPart3.txt
+createdb -U postgres bandas
+psql -U postgres -d bandas -f trabPart3.txt
+```
+
+O script cria as tabelas, as funções, os gatilhos e insere os dados de exemplo. Para ver um gatilho rejeitando uma associação inválida:
+
+```sql
+INSERT INTO Musico_Toca_Instrumento (nro_registro, codigo_instrumento) VALUES (1, 99);
+-- ERRO: Instrumento com código 99 não existe
 ```
 
 MongoDB (os arquivos estão em formato de array JSON):

@@ -1,3 +1,15 @@
+-- Trabalho Bandas, parte 3 (PostgreSQL / PL/pgSQL)
+-- Execução: psql -U postgres -d <banco> -f trabPart3.txt
+--
+-- Estrutura:
+--   1. tabelas das entidades;
+--   2. tabelas de relacionamento (N:N), que guardam as associações;
+--   3. funções de gatilho e gatilhos BEFORE INSERT ligados às tabelas de relacionamento
+--      (cada gatilho só usa colunas que existem na tabela a que está ligado);
+--   4. dados de exemplo (os mesmos exportados para o MongoDB na parte 4).
+
+-- 1. Entidades -------------------------------------------------------------
+
 CREATE TABLE Musicos(
     nro_registro SERIAL PRIMARY KEY,
     nome VARCHAR(100) NOT NULL,
@@ -38,15 +50,67 @@ CREATE TABLE Estudios(
     nome VARCHAR(100) NOT NULL
 );
 
+-- 2. Relacionamentos -------------------------------------------------------
+
+-- Músico toca instrumento
+CREATE TABLE Musico_Toca_Instrumento(
+    nro_registro INT REFERENCES Musicos(nro_registro),
+    codigo_instrumento INT REFERENCES Instrumentos(codigo),
+    PRIMARY KEY (nro_registro, codigo_instrumento)
+);
+
+-- Produtor produz disco
+CREATE TABLE Produtor_Produz_Disco(
+    id_produtor INT REFERENCES Produtores(id_produtor),
+    id_disco INT REFERENCES Discos(id_disco),
+    PRIMARY KEY (id_produtor, id_disco)
+);
+
+-- Banda tem disco
+CREATE TABLE Banda_Tem_Disco(
+    id_banda INT REFERENCES Bandas(id_banda),
+    id_disco INT REFERENCES Discos(id_disco),
+    PRIMARY KEY (id_banda, id_disco)
+);
+
+-- Disco contém música
+CREATE TABLE Disco_Contem_Musica(
+    id_disco INT REFERENCES Discos(id_disco),
+    id_musica INT REFERENCES Musicas(id_musica),
+    PRIMARY KEY (id_disco, id_musica)
+);
+
+-- Músico integra banda
+CREATE TABLE Musico_Integra_Banda(
+    nro_registro INT REFERENCES Musicos(nro_registro),
+    id_banda INT REFERENCES Bandas(id_banda),
+    PRIMARY KEY (nro_registro, id_banda)
+);
+
+-- Estúdio possui instrumento
+CREATE TABLE Estudio_Tem_Instrumento(
+    codigo_estudio INT REFERENCES Estudios(codigo_estudio),
+    codigo_instrumento INT REFERENCES Instrumentos(codigo),
+    PRIMARY KEY (codigo_estudio, codigo_instrumento)
+);
+
+-- 3. Funções de gatilho e gatilhos ----------------------------------------
+-- Os gatilhos são BEFORE INSERT: a validação acontece antes da linha ser gravada
+-- e gera uma mensagem de erro mais clara que a da chave estrangeira.
+
 CREATE OR REPLACE FUNCTION insere_musico_toca_instrumento()
 RETURNS TRIGGER AS $$
 BEGIN
-    --Checa se o instrumento já existe
+    --Verifica se o músico existe
+    IF NOT EXISTS (SELECT 1 FROM Musicos WHERE nro_registro = NEW.nro_registro) THEN
+        RAISE EXCEPTION 'Músico com número de registro % não existe', NEW.nro_registro;
+    END IF;
+
+    --Verifica se o instrumento existe
     IF NOT EXISTS (SELECT 1 FROM Instrumentos WHERE codigo = NEW.codigo_instrumento) THEN
         RAISE EXCEPTION 'Instrumento com código % não existe', NEW.codigo_instrumento;
     END IF;
-    
-    --Exemplo: Realiza ações com base no relacionamento.
+
     RAISE NOTICE 'Músico com registro % agora toca o instrumento %', NEW.nro_registro, NEW.codigo_instrumento;
 
     RETURN NEW;
@@ -54,7 +118,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trigger_insere_musico_toca_instrumento
-AFTER INSERT ON Musicos
+BEFORE INSERT ON Musico_Toca_Instrumento
 FOR EACH ROW
 EXECUTE FUNCTION insere_musico_toca_instrumento();
 
@@ -78,15 +142,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trigger_associa_disco_produtor
-AFTER INSERT ON Discos
+BEFORE INSERT ON Produtor_Produz_Disco
 FOR EACH ROW
 EXECUTE FUNCTION associa_disco_produtor();
-
-CREATE TABLE Banda_Tem_Disco(
-    id_banda INT REFERENCES Bandas(id_banda),
-    id_disco INT REFERENCES Discos(id_disco),
-    PRIMARY KEY (id_banda, id_disco)
-);
 
 CREATE OR REPLACE FUNCTION associa_musica_com_disco()
 RETURNS TRIGGER AS $$
@@ -108,10 +166,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trigger_associa_musica_com_disco
-AFTER INSERT ON Musicas
+BEFORE INSERT ON Disco_Contem_Musica
 FOR EACH ROW
 EXECUTE FUNCTION associa_musica_com_disco();
-
 
 CREATE OR REPLACE FUNCTION associa_musico_com_banda()
 RETURNS TRIGGER AS $$
@@ -133,7 +190,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trigger_associa_musico_com_banda
-AFTER INSERT ON Musicos
+BEFORE INSERT ON Musico_Integra_Banda
 FOR EACH ROW
 EXECUTE FUNCTION associa_musico_com_banda();
 
@@ -150,16 +207,34 @@ BEGIN
         RAISE EXCEPTION 'Estúdio com código % não existe', NEW.codigo_estudio;
     END IF;
 
-	RAISE NOTICE 'Instrumento com código % foi associado ao estúdio com código %', NEW.codigo_instrumento, NEW.codigo_estudio;
+    RAISE NOTICE 'Instrumento com código % foi associado ao estúdio com código %', NEW.codigo_instrumento, NEW.codigo_estudio;
 
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trigger_associa_instrumento_com_estudio
-AFTER INSERT ON Instrumentos
+BEFORE INSERT ON Estudio_Tem_Instrumento
 FOR EACH ROW
 EXECUTE FUNCTION associa_instrumento_com_estudio();
 
+-- 4. Dados de exemplo ------------------------------------------------------
+-- As chaves SERIAL são geradas automaticamente (todas valem 1 neste exemplo).
 
+INSERT INTO Musicos (nome, endereco, telefone) VALUES ('Carlos Silva', 'Rua A, 123', '1234-5678');
+INSERT INTO Bandas (nome_banda) VALUES ('The Rockers');
+INSERT INTO Instrumentos (nome) VALUES ('Guitarra');
+INSERT INTO Discos (titulo, data, formato) VALUES ('Primeiro Disco', '2024-11-11', 'CD');
+INSERT INTO Musicas (titulo, autores) VALUES ('Best Song', 'Carlos Silva, Ana Lima');
+INSERT INTO Produtores (nome) VALUES ('João Mendes');
+INSERT INTO Estudios (nome) VALUES ('Estúdio Central');
 
+INSERT INTO Musico_Toca_Instrumento (nro_registro, codigo_instrumento) VALUES (1, 1);
+INSERT INTO Produtor_Produz_Disco (id_produtor, id_disco) VALUES (1, 1);
+INSERT INTO Banda_Tem_Disco (id_banda, id_disco) VALUES (1, 1);
+INSERT INTO Disco_Contem_Musica (id_disco, id_musica) VALUES (1, 1);
+INSERT INTO Musico_Integra_Banda (nro_registro, id_banda) VALUES (1, 1);
+INSERT INTO Estudio_Tem_Instrumento (codigo_estudio, codigo_instrumento) VALUES (1, 1);
+
+-- Exemplo de associação inválida (o gatilho gera o erro "Instrumento com código 99 não existe"):
+-- INSERT INTO Musico_Toca_Instrumento (nro_registro, codigo_instrumento) VALUES (1, 99);

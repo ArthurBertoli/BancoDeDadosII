@@ -1,18 +1,24 @@
+-- Exercícios de gatilhos (PostgreSQL / PL/pgSQL) sobre o banco da oficina mecânica.
+-- Pré-requisitos: oficina_schema.sql e funcaoEx.txt (o gatilho 4 usa a função validacpf do exercício 9 de funções).
+-- Execução: psql -U postgres -d oficina -f gatilhosEx.txt
+-- Os testes marcados com "deve falhar" geram um erro de propósito (o psql mostra o erro e continua).
+
 --1)Gatilho para impedir a inserção ou atualização de Clientes com o mesmo CPF.
 --onde? Clientes                    }
---quando? Antes                     } Elementos para ajudar na 
+--quando? Antes                     } Elementos para ajudar na
 --nível? row level                  } criação do gatilho
 --operações? inserir ou atualizar   }
 create or replace function valida_clientes() returns trigger as
 $$
 begin
 	if TG_OP = 'INSERT' then
-		if (select 1 from cliente where cpf = new.cpf) then
-			raise exception 'Já existe um cliente com ese cpf';
+		if exists (select 1 from cliente where cpf = new.cpf) then
+			raise exception 'Já existe um cliente com esse cpf';
 		end if;
 	elsif TG_OP = 'UPDATE' then
-		if(select 1 from cliente where cpf = new.cpf) then
-			raise exception 'Já existe um xliente com esse cpf';
+		-- ignora o próprio registro que está sendo atualizado
+		if exists (select 1 from cliente where cpf = new.cpf and codc <> old.codc) then
+			raise exception 'Já existe um cliente com esse cpf';
 		end if;
 	end if;
 	return new;
@@ -20,47 +26,51 @@ end;
 $$
 language plpgsql;
 
-create trigger valida_clientes before insert or update on cliente for each row execute procedure valida_clientes()
+create trigger valida_clientes before insert or update on cliente for each row execute procedure valida_clientes();
+
+-- teste (deve falhar: CPF do cliente 2)
+insert into cliente (codc, cpf, nome, idade, endereco, cidade) values (30, '93786579741', 'Repetido', 30, 'Centro', 'Joinville');
 
 --2)Gatilho para impedir a inserção ou atualização de Mecânicos com idade menor que 20 anos.
 create or replace function valida_mecanico() returns trigger as
 $$
 begin
-	if TG_OP = 'INSERT' then
-		if(idade.mecanico < 20) then
-			raise exception 'Não é permitido mecânicos com menos de 20 anos';
-		end if;
-	elseif TG_OP = 'UPDATE' then
-		if(idade.mecanico < 20) then
-			raise exception 'Não é permitido mecânicos com menos de 20 anos';
-		end if;
+	if new.idade < 20 then
+		raise exception 'Não é permitido mecânicos com menos de 20 anos';
 	end if;
 	return new;
 end;
 $$
 language plpgsql;
 
-create trigger valida_mecanico before insert or update on mecanico for each row execute procedure valida_mecanico()
+create trigger valida_mecanico before insert or update on mecanico for each row execute procedure valida_mecanico();
+
+-- teste (deve falhar: 18 anos)
+insert into mecanico (codm, cpf, nome, idade, endereco, cidade, funcao, cods) values (8, '55597971115', 'Jovem', 18, 'Centro', 'Joinville', 'motor', 2);
 
 --3)Gatilho para atribuir um cods (sequencial) para um novo setor inserido.
-create sequence setor_cods_seq start in 10;
+create sequence setor_cods_seq start with 11;
 
 create or replace function new_cods() returns trigger as
 $$
 begin
 	new.cods := nextval('setor_cods_seq');
-	return 
+	return new;
 end;
 $$
 language plpgsql;
 
 create trigger new_cods before insert on setor for each row execute procedure new_cods();
 
+-- teste: o cods é gerado pelo gatilho
+insert into setor (nome) values ('Lavação');
+select * from setor;
+
 --4)Gatilho para impedir a inserção de um mecânico ou cliente com CPF inválido.
-create or replace function verificacao_cpf() returns trigger as 
+create or replace function verificacao_cpf() returns trigger as
 $$
 begin
-	if not (validacpf(new.cpf)) then       	--essa funçao validacpf é de outro exercicio, usaremos aqui para facilitar.
+	if not validacpf(new.cpf) then       	--essa funçao validacpf é do exercício 9 de funções (funcaoEx.txt).
 		raise exception 'Cpf inválido.';
 	end if;
 	return new;
@@ -68,75 +78,109 @@ end;
 $$
 language plpgsql;
 
-create or replace trigger verificacao_cpf();
-insert or update on mecanico 
-for each row execute procedure verificacao_cpf()
+create trigger verificacao_cpf before insert or update on mecanico
+for each row execute procedure verificacao_cpf();
+
+create trigger verificacao_cpf before insert or update on cliente
+for each row execute procedure verificacao_cpf();
+
+-- teste (deve falhar: CPF inválido)
+insert into cliente (codc, cpf, nome, idade, endereco, cidade) values (31, '11122233344', 'Inválido', 30, 'Centro', 'Joinville');
 
 --5)Gatilho para impedir que um mecânico seja removido caso não exista outro mecânico com a mesma função.
 --onde: tabela mecanico
 --quando: before
 --operações: update/delete
---nivel: row level 
+--nivel: row level
 create or replace function mec_funcao() returns trigger as
 $$
 begin
 	if (TG_OP = 'DELETE') then
-		if ((select count (*) from mecanico where funcao ilike old.funcao) <= 1) then
+		if ((select count(*) from mecanico where funcao ilike old.funcao) <= 1) then
 			raise exception 'Proibido excluir mecanico';
 		end if;
 		return old;
 	end if;
 	if (TG_OP = 'UPDATE') then
-		if ((select count (*) from mecanico where funcao ilike old.funcao) <= 1 and new.funcao <> old.funcao) then
+		if ((select count(*) from mecanico where funcao ilike old.funcao) <= 1 and new.funcao is distinct from old.funcao) then
 			raise exception 'Proibido atualizar mecanico';
 		end if;
 		return new;
 	end if;
+	return null;
 end;
 $$
 language plpgsql;
 
-create trigger mec_funcao before update or delete on mecanico for each row execute procedure mec_funcao()
+create trigger mec_funcao before update or delete on mecanico for each row execute procedure mec_funcao();
 
-select * from mecanico
+-- teste (deve falhar: o mecânico 3 é o único com a função 'elétrica')
+delete from mecanico where codm = 3;
+select * from mecanico;
 
---6)Gatilho que ao inserir, atualizar ou remover um mecânico, reflita as mesmas modificações na tabela de Cliente. 
+--6)Gatilho que ao inserir, atualizar ou remover um mecânico, reflita as mesmas modificações na tabela de Cliente.
 --Em caso de atualização, se o mecânico ainda não existir na tabela de Cliente, deve ser inserido.
 --onde: tabela mecanico
 --quando: after
 --operações: insert, update e delete
 --level: row level
-create sequence cliente_codc_seq start 22
+create sequence cliente_codc_seq start with 22;
 
-create or update function atualiza_cliente() returns trigger as
+create or replace function atualiza_cliente() returns trigger as
 $$
+declare
+	vcpf char(11);
 begin
 	if (TG_OP = 'INSERT' or TG_OP = 'UPDATE') then
-		if (select 1 from cliente where cpf = new.cpf) then 
-			update cliente set
-				nome  = new.nome;
-				idade = new.idade;
-				endereco = new.endereco;
-				cidade = new.cidade;
-			where cpf = new.cpf;
+		-- na atualização o cliente é localizado pelo CPF antigo (o CPF pode ter mudado)
+		if TG_OP = 'UPDATE' then
+			vcpf := old.cpf;
 		else
-			insert into cliente values ((nextval 'cliente_codc_seq'), new.cpf, new.nome, new.idade, new.endereco, new.cidade);
+			vcpf := new.cpf;
 		end if;
-	elseif (TG_OP = 'DELETE') then 
+
+		if exists (select 1 from cliente where cpf = vcpf) then
+			update cliente set
+				cpf = new.cpf,
+				nome = new.nome,
+				idade = new.idade,
+				endereco = new.endereco,
+				cidade = new.cidade
+			where cpf = vcpf;
+		else
+			insert into cliente (codc, cpf, nome, idade, endereco, cidade)
+			values (nextval('cliente_codc_seq'), new.cpf, new.nome, new.idade, new.endereco, new.cidade);
+		end if;
+	elsif (TG_OP = 'DELETE') then
+		delete from cliente where cpf = old.cpf;
+	end if;
+	return null;  -- gatilho AFTER: o valor de retorno é ignorado
 end;
 $$
 language plpgsql;
 
+create trigger atualiza_cliente after insert or update or delete on mecanico for each row execute procedure atualiza_cliente();
+
+-- testes: inserção, atualização e remoção refletidas em cliente
+insert into mecanico (codm, cpf, nome, idade, endereco, cidade, funcao, cods) values (7, '47104974601', 'Rodrigo', 22, 'Itaum', 'Joinville', 'motor', 2);
+update mecanico set idade = 23 where codm = 7;
+select * from cliente where cpf = '47104974601';
+delete from mecanico where codm = 7;
+select * from cliente where cpf = '47104974601';
 
 --7)Gatilho para impedir que um conserto seja inserido na tabela Conserto se o mecânico já realizou mais de 20 horas extras no mês.
 create or replace function calculaHoraExtra(pcodm int, pmes int, pano int) returns int as
 $$
-declare horasTrab integer default 0;
+declare
+	horasTrab integer default 0;
 begin
-	select count(*) into horasTrab
-	from conserto where codm = pcodm and date_part('month', data) = pmes and date_parte('year', data) = pano;
+	select count(*) into horasTrab   -- cada conserto dura 1 hora
+	from conserto
+	where codm = pcodm
+	  and date_part('month', data) = pmes
+	  and date_part('year', data) = pano;
 	if horasTrab > 160 then
-		return horaswTrab - 160;
+		return horasTrab - 160;
 	else
 		return 0;
 	end if;
@@ -144,30 +188,46 @@ end;
 $$
 language plpgsql;
 
-create or replace function verifica_horas_extras() returns trigger as 
+create or replace function verifica_horas_extras() returns trigger as
 $$
 begin
-	if(calculaHoraExtra(new.codm, date_part('month', new.data), date_part('year', new.data) > 20)) then
-	  	raise exception 'O mecanico ja atendeu a quantidade de horas extras permitidas.';
+	if calculaHoraExtra(new.codm, date_part('month', new.data)::int, date_part('year', new.data)::int) > 20 then
+		raise exception 'O mecanico ja atendeu a quantidade de horas extras permitidas.';
 	end if;
 	return new;
-end; 
+end;
 $$
 language plpgsql;
 
-create trigger verifica_horas_extras before insert or update on conserto for each row execute procedure verifica_horas_extras()
+create trigger verifica_horas_extras before insert or update on conserto for each row execute procedure verifica_horas_extras();
+
+select calculaHoraExtra(1, 6, 2014);  -- 0
 
 --8)Gatilho para impedir que mais de 1 conserto seja agendado no mesmo setor na mesma hora.
-create or replace function impedir_agendamento() returns trigger as 
+--  O setor de um conserto é o setor do mecânico responsável (mecanico.cods).
+create or replace function impedir_agendamento() returns trigger as
 $$
+declare
+	vcods int;
 begin
+	select cods into vcods from mecanico where codm = new.codm;
+	if vcods is null then
+		return new;  -- mecânico sem setor: nada a verificar
+	end if;
+
 	if (TG_OP = 'INSERT') then
-		if (select 1 from conserto c join mecanico m using (codm) join setor s using (cods) where c.data = new.data and s.cods in (new.cods)) then
-			raise exception 'Setor já alocado para esta data';
+		if exists (select 1
+		           from conserto c join mecanico m using (codm)
+		           where m.cods = vcods and c.data = new.data and c.hora = new.hora) then
+			raise exception 'Setor já alocado para esta data e hora';
 		end if;
 	elsif (TG_OP = 'UPDATE') then
-		if (select 1 from conserto c join mecanico m using (codm) join setor s using (cods) where c.data = new.data and s.cods in (new.cods) and new.hora = old.hora) then
-			raise exception 'Setor já alocado para esta data';
+		-- ignora o próprio conserto que está sendo atualizado
+		if exists (select 1
+		           from conserto c join mecanico m using (codm)
+		           where m.cods = vcods and c.data = new.data and c.hora = new.hora
+		             and not (c.codm = old.codm and c.codv = old.codv and c.data = old.data)) then
+			raise exception 'Setor já alocado para esta data e hora';
 		end if;
 	end if;
 	return new;
@@ -175,3 +235,10 @@ end;
 $$
 language plpgsql;
 
+create trigger impedir_agendamento before insert or update on conserto for each row execute procedure impedir_agendamento();
+
+-- teste (deve falhar: o setor do mecânico 4 já tem conserto em 2014-06-15 às 13:00)
+insert into conserto (codm, codv, data, hora) values (4, 5, '2014-06-15', '13:00');
+-- teste (aceito: outro horário)
+insert into conserto (codm, codv, data, hora) values (4, 5, '2014-06-15', '14:00');
+select * from conserto;

@@ -1,18 +1,24 @@
+-- Exercícios de funções (PostgreSQL / PL/pgSQL) sobre o banco da oficina mecânica.
+-- Pré-requisito: oficina_schema.sql (tabelas e dados de exemplo).
+-- Execução: psql -U postgres -d oficina -f funcaoEx.txt
+-- Os testes marcados com "deve falhar" geram um erro de propósito (o psql mostra o erro e continua).
+
 --1)Função para inserção de um mecânico.
 CREATE OR REPLACE FUNCTION insere_mecanico(pcodm int, pcpf varchar, pnome varchar, pidade int, pendereco varchar, pcidade varchar, pfuncao varchar, pcods int)
 returns void AS
 $$
-	insert into mecanico values (pcodm, pcpf, pnome, pidade, pendereco, pcidade, pfuncao, pcods)
+	insert into mecanico (codm, cpf, nome, idade, endereco, cidade, funcao, cods)
+	values (pcodm, pcpf, pnome, pidade, pendereco, pcidade, pfuncao, pcods);
 $$
 language sql;
 
-select insere_mecanico (6, '11122233344', 'Rodrigo', 22, 'Itaum', 'Joinville', 'som', 1)
+select insere_mecanico (6, '47104974601', 'Rodrigo', 22, 'Itaum', 'Joinville', 'som', 1);
 
-select * from mecanico
+select * from mecanico;
 
 
 
---2)Função para exclusão de um mecânico. 
+--2)Função para exclusão de um mecânico.
 CREATE OR REPLACE FUNCTION remove_mecanico (pcodm int)
 returns int AS
 $$
@@ -25,7 +31,8 @@ $$
 	END;
 $$
 language plpgsql;
-select remove_mecanico (6)
+
+select remove_mecanico (6);
 
 
 
@@ -35,32 +42,32 @@ returns void AS
 $$
 	BEGIN
 		if upper(op) = 'INSERT' then
-			insert into cliente values (pcodc, pcpf, pnome, pidade, pendereco, pcidade);
-		elseif upper(op) = 'UPDATE' then
+			insert into cliente (codc, cpf, nome, idade, endereco, cidade)
+			values (pcodc, pcpf, pnome, pidade, pendereco, pcidade);
+		elsif upper(op) = 'UPDATE' then
 			update cliente set
-				cpf = pcfp,
+				cpf = pcpf,
 				nome = pnome,
 				idade = pidade,
 				endereco = pendereco,
 				cidade = pcidade
 			where
 				codc = pcodc;
-		elseif upper(op) = 'DELETE' then 
+		elsif upper(op) = 'DELETE' then
 			delete from cliente where codc = pcodc;
 		else
 			raise exception 'Comando inválido, apenas INSERT, UPDATE ou DELETE';
 		end if;
 		return;
-
 	END;
 $$
 language plpgsql;
 
-select atualiza_clientes ('insert', 8, '13377731423', 'Sidnei', 13, 'rua nao sei o que', 'Joinville');
-select atualiza_clientes ('update', 5, '51000110000', 'Carlos', 44, 'Centro', 'Florianópolis'); --Errada
+select atualiza_clientes ('insert', 8, '50752917080', 'Sidnei', 13, 'rua nao sei o que', 'Joinville');
+select atualiza_clientes ('update', 5, '34236671255', 'Carlos', 44, 'Centro', 'Florianópolis');
 select atualiza_clientes ('delete', 1, null, null, null, null, null);
 
-select * from cliente
+select * from cliente;
 
 
 
@@ -73,38 +80,41 @@ declare
 	BEGIN
 		select count(*) into quant from setor;
 		if quant < 10 then
-			insert into setor values(pcods, pnome);
+			insert into setor (cods, nome) values (pcods, pnome);
 		else
 			raise exception 'Limite de setores já atingido.';
 		end if;
 		return;
 	END;
 $$
-language plpgsql
+language plpgsql;
 
 select cadastra_setores (6, 'Bancário');
 select cadastra_setores (7, 'Administrativo');
 select cadastra_setores (8, 'Operário');
 select cadastra_setores (9, 'Estético');
 select cadastra_setores (10, 'Maquinaria');
-select cadastra_setores (11, 'Cuidadoria');
-select * from setor
+select cadastra_setores (11, 'Cuidadoria');  -- deve falhar: já existem 10 setores
+select * from setor;
 
 
 
 --5)Função que limita o cadastro de um conserto apenas se o mecânico não tiver mais de 3 consertos agendados para o mesmo dia.
+--  (máximo de 3 consertos por mecânico no mesmo dia)
 CREATE OR REPLACE FUNCTION cadastro_consertos (pcodm int, pcodv int, pdata date, phora time)
 returns void AS
 $$
 declare
 	quantmec int default 0;
 	BEGIN
-		select count(*) from conserto group by codm, data into quantmec;
-		raise notice 'Valor de quant: %', quantmec;
-		
+		select count(*) into quantmec
+		from conserto
+		where codm = pcodm and data = pdata;
+		raise notice 'Consertos do mecânico % em %: %', pcodm, pdata, quantmec;
+
 		if quantmec < 3 then
-			 insert into conserto values (pcodm, pcodv, pdata, phora);
-		else 
+			insert into conserto (codm, codv, data, hora) values (pcodm, pcodv, pdata, phora);
+		else
 			raise exception 'Quantidade máxima de consertos já atingida.';
 		end if;
 		return;
@@ -112,18 +122,18 @@ declare
 $$
 language plpgsql;
 
+select cadastro_consertos (1, 2, '2014-06-13', '15:00');  -- terceiro conserto do dia: aceito
+select cadastro_consertos (1, 5, '2014-06-13', '16:00');  -- deve falhar: já são 3 no dia
 
-select cadastra_consertos (1, 2, '2014-')
-
-select * from mecanico
-select * from conserto
+select * from mecanico;
+select * from conserto;
 
 
 
 --6)Função para calcular a média geral de idade dos Mecânicos e Clientes.
 CREATE OR REPLACE FUNCTION media() returns float as
 $$
-declare 
+declare
 	soma float default 0;
 	v_idade float default 0;
 	quant float default 0;
@@ -136,14 +146,17 @@ BEGIN
 		soma := soma + v_idade;
 		quant := quant + 1;
 	end loop;
-	return ROUND ((soma / quant)::numeric, 2 );
+	if quant = 0 then
+		return null;
+	end if;
+	return ROUND ((soma / quant)::numeric, 2);
 END;
 $$
 language plpgsql;
 
 select media();
 
-drop function media
+-- drop function media();
 
 select * from mecanico;
 select * from cliente;
@@ -156,38 +169,45 @@ select * from veiculo;
 CREATE OR REPLACE FUNCTION exclusao(tabela varchar, id varchar, valor int) returns int as
 $$
 declare
-	sql varchar;
+	vsql text;
 	linhas_afetadas int;
 BEGIN
-	sql := 'delete from ' ||tabela|| ' where '||id||' = '||valor;
-	raise notice 'SQL = %', sql;
-	execute sql;
+	if lower(tabela) not in ('setor', 'mecanico', 'cliente', 'veiculo') then
+		raise exception 'Tabela % não permitida (use setor, mecanico, cliente ou veiculo)', tabela;
+	end if;
+	vsql := format('delete from %I where %I = %s', lower(tabela), lower(id), valor);
+	raise notice 'SQL = %', vsql;
+	execute vsql;
 	get diagnostics linhas_afetadas = ROW_COUNT;
 	return linhas_afetadas;
 END;
 $$
 language plpgsql;
+
 select exclusao ('setor', 'cods', 1);
 
 
 
---8)Considerando que na tabela Cliente apenas codc é a chave primária, faça uma função que remova clientes com CPF repetido, 
+--8)Considerando que na tabela Cliente apenas codc é a chave primária, faça uma função que remova clientes com CPF repetido,
 --deixando apenas um cadastro para cada CPF. Escolha o critério que preferir para definir qual cadastro será mantido: aquele com a menor idade,
 --que possuir mais consertos agendados, etc. Para testar a função, não se esqueça de inserir na tabela alguns clientes com este problema.
-CREATE OR REPLACE FUNCTION exclui_cpf() returns int as 
+--Critério escolhido: mantém o cadastro com o menor codc (o mais antigo).
+CREATE OR REPLACE FUNCTION exclui_cpf() returns int as
 $$
 declare
 	vcodc int;
-	vcpf char(11): totalLinhas int := 0;
-	cont int := 0; linhas int := 0;
+	vcpf char(11);
+	totalLinhas int := 0;
+	cont int := 0;
+	linhas int := 0;
 BEGIN
-	for vcpf in select cpf from cliente group by cpf having count(*)>1 loop
-	cont := 0;
-		for vcodc from cliente c where c.cpf =vcpf
+	for vcpf in select cpf from cliente group by cpf having count(*) > 1 loop
+		cont := 0;
+		for vcodc in select c.codc from cliente c where c.cpf = vcpf order by c.codc loop
 			if cont > 0 then
-			delete from cliente cli where cli.codc = v.codc;
-			get diagnostics linhas = row_count;
-			totalLinhas := totalLinhas + linhas;
+				delete from cliente cli where cli.codc = vcodc;
+				get diagnostics linhas = row_count;
+				totalLinhas := totalLinhas + linhas;
 			end if;
 			cont := cont + 1;
 		end loop;
@@ -197,13 +217,95 @@ END;
 $$
 language plpgsql;
 
-	
+-- clientes duplicados para teste (mesmo CPF do cliente 2)
+insert into cliente (codc, cpf, nome, idade, endereco, cidade) values
+	(20, '93786579741', 'José (duplicado)', 52, 'Centro', 'Joinville'),
+	(21, '93786579741', 'José (duplicado 2)', 52, 'Centro', 'Joinville');
+
+select exclui_cpf();  -- remove 2 cadastros
+select * from cliente order by codc;
+
+
 
 --9)Função para calcular se o CPF é válido*.
+--  Aceita o CPF com ou sem pontuação; rejeita tamanho diferente de 11 dígitos
+--  e sequências repetidas (ex.: 11111111111). Usada pelo gatilho 4 de gatilhosEx.txt.
+CREATE OR REPLACE FUNCTION validacpf(pcpf text) returns boolean as
+$$
+declare
+	v text;
+	soma int;
+	resto int;
+	dv1 int;
+	dv2 int;
+	i int;
+BEGIN
+	if pcpf is null then
+		return false;
+	end if;
+
+	v := regexp_replace(pcpf, '[^0-9]', '', 'g');
+	if length(v) <> 11 or v = repeat(substr(v, 1, 1), 11) then
+		return false;
+	end if;
+
+	-- primeiro dígito verificador: pesos 10..2 sobre os 9 primeiros dígitos
+	soma := 0;
+	for i in 1..9 loop
+		soma := soma + substr(v, i, 1)::int * (11 - i);
+	end loop;
+	resto := soma % 11;
+	if resto < 2 then
+		dv1 := 0;
+	else
+		dv1 := 11 - resto;
+	end if;
+
+	-- segundo dígito verificador: pesos 11..2 sobre os 10 primeiros dígitos
+	soma := 0;
+	for i in 1..10 loop
+		soma := soma + substr(v, i, 1)::int * (12 - i);
+	end loop;
+	resto := soma % 11;
+	if resto < 2 then
+		dv2 := 0;
+	else
+		dv2 := 11 - resto;
+	end if;
+
+	return dv1 = substr(v, 10, 1)::int and dv2 = substr(v, 11, 1)::int;
+END;
+$$
+language plpgsql immutable;
+
+select validacpf('52998224725');     -- true
+select validacpf('529.982.247-25');  -- true
+select validacpf('11122233344');     -- false
+select validacpf('11111111111');     -- false
 
 
 
---10)Função que calcula a quantidade de horas extras de um mecânico em um mês de trabalho. 
---O número de horas extras é calculado a partir das horas que excedam as 160 horas de trabalho mensais. 
+--10)Função que calcula a quantidade de horas extras de um mecânico em um mês de trabalho.
+--O número de horas extras é calculado a partir das horas que excedam as 160 horas de trabalho mensais.
 --O número de horas mensais trabalhadas é calculada a partir dos consertos realizados. Cada conserto tem a duração de 1 hora.
+CREATE OR REPLACE FUNCTION horas_extras(pcodm int, pmes int, pano int) returns int as
+$$
+declare
+	horas_trabalhadas int default 0;
+BEGIN
+	select count(*) into horas_trabalhadas   -- 1 conserto = 1 hora
+	from conserto
+	where codm = pcodm
+	  and extract(month from data) = pmes
+	  and extract(year from data) = pano;
 
+	if horas_trabalhadas > 160 then
+		return horas_trabalhadas - 160;
+	else
+		return 0;
+	end if;
+END;
+$$
+language plpgsql;
+
+select horas_extras(1, 6, 2014);  -- 0 (o mecânico 1 tem poucos consertos em junho/2014)
